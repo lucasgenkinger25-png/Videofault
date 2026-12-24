@@ -1,0 +1,129 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>VideoVault</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111827;color:white;font-family:Arial,sans-serif;padding:20px}
+h1{color:#60a5fa;text-align:center}
+.card{background:#1f2937;padding:18px;border-radius:16px;margin:16px 0}
+input,button{width:100%;padding:14px;border:0;border-radius:10px;margin-top:10px;font-size:16px}
+input{background:#374151;color:white}
+button{background:#2563eb;color:white;font-weight:bold}
+video{width:100%;border-radius:12px;margin-top:10px}
+.item{background:#374151;padding:12px;border-radius:12px;margin-top:12px}
+.delete{background:#dc2626}
+small{color:#d1d5db}
+</style>
+</head>
+<body>
+<h1>🔐 VideoVault</h1>
+
+<div class="card">
+<h2>Video importieren</h2>
+<p>Füge einen direkten, öffentlich zugänglichen MP4-Link ein.</p>
+<input id="url" type="url" placeholder="https://example.com/video.mp4">
+<button onclick="addVideo()">Video hinzufügen</button>
+<p id="status"></p>
+</div>
+
+<div class="card">
+<h2>Meine Videothek</h2>
+<div id="videos"></div>
+</div>
+
+<script>
+const DB="VideoVaultDB";
+let db;
+
+const request=indexedDB.open(DB,1);
+request.onupgradeneeded=()=>{
+ const d=request.result;
+ d.createObjectStore("videos",{keyPath:"id",autoIncrement:true});
+};
+request.onsuccess=()=>{
+ db=request.result;
+ showVideos();
+};
+request.onerror=()=>status("Speicher konnte nicht geöffnet werden.");
+
+function status(message){
+ document.getElementById("status").textContent=message;
+}
+
+async function addVideo(){
+ const url=document.getElementById("url").value.trim();
+ if(!url)return status("Bitte einen Link einfügen.");
+
+ try{
+  const parsed=new URL(url);
+  if(parsed.protocol!=="https:" && parsed.protocol!=="http:")
+   throw new Error();
+ }catch{
+  return status("Bitte einen gültigen HTTP- oder HTTPS-Link eingeben.");
+ }
+
+ status("Prüfe Video-Link...");
+ try{
+  const response=await fetch(url,{mode:"cors"});
+  if(!response.ok)throw new Error();
+  const blob=await response.blob();
+  if(!blob.type.startsWith("video/") &&
+     !/\.(mp4|mov|m4v|webm)(?:$|[?#])/i.test(url))
+   throw new Error();
+
+  const tx=db.transaction("videos","readwrite");
+  tx.objectStore("videos").add({
+   name:"Video",
+   blob,
+   date:Date.now()
+  });
+  tx.oncomplete=()=>{
+   document.getElementById("url").value="";
+   status("Video gespeichert!");
+   showVideos();
+  };
+  tx.onerror=()=>status("Speichern fehlgeschlagen.");
+ }catch{
+  status("Download fehlgeschlagen. Der Link muss direkt zur Videodatei führen und CORS erlauben.");
+ }
+}
+
+function showVideos(){
+ if(!db)return;
+ const box=document.getElementById("videos");
+ box.innerHTML="";
+ const tx=db.transaction("videos","readonly");
+ tx.objectStore("videos").getAll().onsuccess=e=>{
+  e.target.result.forEach((v,i)=>{
+   const div=document.createElement("div");
+   div.className="item";
+   const title=document.createElement("b");
+   title.textContent="Video "+(i+1);
+   const player=document.createElement("video");
+   player.controls=true;
+   player.playsInline=true;
+   player.src=URL.createObjectURL(v.blob);
+   const del=document.createElement("button");
+   del.className="delete";
+   del.textContent="Löschen";
+   del.onclick=()=>deleteVideo(v.id);
+   div.append(title,player,del);
+   box.appendChild(div);
+  });
+  if(!e.target.result.length)box.textContent="Noch keine Videos gespeichert.";
+ };
+}
+
+function deleteVideo(id){
+ const tx=db.transaction("videos","readwrite");
+ tx.objectStore("videos").delete(id);
+ tx.oncomplete=showVideos;
+}
+</script>
+</body>
+</html>
